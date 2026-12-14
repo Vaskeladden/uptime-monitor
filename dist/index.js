@@ -299680,6 +299680,9 @@ function wrappy (fn, cb) {
 
 
 const { websocketMask, websocketUnmask } = __nccwpck_require__(58611);
+const {
+  types: { isAnyArrayBuffer }
+} = __nccwpck_require__(39023);
 
 const { EMPTY_BUFFER } = __nccwpck_require__(71791);
 
@@ -299772,7 +299775,7 @@ function toBuffer(data) {
 
   let buf;
 
-  if (data instanceof ArrayBuffer) {
+  if (isAnyArrayBuffer(data)) {
     buf = new FastBuffer(data);
   } else if (ArrayBuffer.isView(data)) {
     buf = new FastBuffer(data.buffer, data.byteOffset, data.byteLength);
@@ -300443,6 +300446,7 @@ const kTotalLength = Symbol('total-length');
 const kCallback = Symbol('callback');
 const kBuffers = Symbol('buffers');
 const kError = Symbol('error');
+const windowBitsRegex = /^(?:[89]|1[0-5])$/;
 
 //
 // We limit zlib concurrency, which prevents severe memory fragmentation
@@ -300538,7 +300542,7 @@ class PerMessageDeflate {
   /**
    * Accept an extension negotiation offer/response.
    *
-   * @param {Array} configurations The extension negotiation offers/reponse
+   * @param {Array} configurations The extension negotiation offers/response
    * @return {Object} Accepted configuration
    * @public
    */
@@ -300669,7 +300673,7 @@ class PerMessageDeflate {
   /**
    * Normalize parameters.
    *
-   * @param {Array} configurations The extension negotiation offers/reponse
+   * @param {Array} configurations The extension negotiation offers/response
    * @return {Array} The offers/response with normalized parameters
    * @private
    */
@@ -300686,26 +300690,24 @@ class PerMessageDeflate {
 
         if (key === 'client_max_window_bits') {
           if (value !== true) {
-            const num = +value;
-            if (!Number.isInteger(num) || num < 8 || num > 15) {
+            if (!windowBitsRegex.test(value)) {
               throw new TypeError(
                 `Invalid value for parameter "${key}": ${value}`
               );
             }
-            value = num;
+            value = +value;
           } else if (!this._isServer) {
             throw new TypeError(
               `Invalid value for parameter "${key}": ${value}`
             );
           }
         } else if (key === 'server_max_window_bits') {
-          const num = +value;
-          if (!Number.isInteger(num) || num < 8 || num > 15) {
+          if (!windowBitsRegex.test(value)) {
             throw new TypeError(
               `Invalid value for parameter "${key}": ${value}`
             );
           }
-          value = num;
+          value = +value;
         } else if (
           key === 'client_no_context_takeover' ||
           key === 'server_no_context_takeover'
@@ -301179,7 +301181,23 @@ class Receiver extends Writable {
       return;
     }
 
-    const buf = this.consume(2);
+    let buf = this._buffers[0];
+
+    if (buf.length > 2) {
+      //
+      // Only advance `this._buffers[0]` by 2 bytes. The first 2 bytes can
+      // be read directly from `buf` without allocating another buffer via
+      // `this.consume(2)`.
+      //
+      this._bufferedBytes -= 2;
+      this._buffers[0] = new FastBuffer(
+        buf.buffer,
+        buf.byteOffset + 2,
+        buf.length - 2
+      );
+    } else {
+      buf = this.consume(2);
+    }
 
     if ((buf[0] & 0x30) !== 0x00) {
       const error = this.createError(
@@ -302993,7 +303011,7 @@ class WebSocketServer extends EventEmitter {
 
     const key = req.headers['sec-websocket-key'];
     const upgrade = req.headers.upgrade;
-    const version = +req.headers['sec-websocket-version'];
+    const version = req.headers['sec-websocket-version'];
 
     if (req.method !== 'GET') {
       const message = 'Invalid HTTP method';
@@ -303013,7 +303031,7 @@ class WebSocketServer extends EventEmitter {
       return;
     }
 
-    if (version !== 13 && version !== 8) {
+    if (version !== '13' && version !== '8') {
       const message = 'Missing or invalid Sec-WebSocket-Version header';
       abortHandshakeOrEmitwsClientError(this, req, socket, 400, message, {
         'Sec-WebSocket-Version': '13, 8'
@@ -303073,7 +303091,7 @@ class WebSocketServer extends EventEmitter {
     if (this.options.verifyClient) {
       const info = {
         origin:
-          req.headers[`${version === 8 ? 'sec-websocket-origin' : 'origin'}`],
+          req.headers[`${version === '8' ? 'sec-websocket-origin' : 'origin'}`],
         secure: !!(req.socket.authorized || req.socket.encrypted),
         req
       };
@@ -304214,7 +304232,19 @@ function initAsClient(websocket, address, protocols, options) {
         'Basic ' + Buffer.from(opts.auth).toString('base64');
     }
 
-    req = websocket._req = request(opts);
+    try {
+      req = websocket._req = request(opts);
+    } catch (err) {
+      if (websocket._redirects === 0) throw err;
+
+      //
+      // The request is created in a listener of the `'response'` event when
+      // following a redirect. Emit the error instead of throwing it as it could
+      // not be caught otherwise.
+      //
+      emitErrorAndClose(websocket, err);
+      return;
+    }
 
     if (websocket._redirects) {
       //
@@ -304396,7 +304426,7 @@ function initAsClient(websocket, address, protocols, options) {
  * Emit the `'error'` and `'close'` events.
  *
  * @param {WebSocket} websocket The WebSocket instance
- * @param {Error} The error to emit
+ * @param {Error} err The error to emit
  * @private
  */
 function emitErrorAndClose(websocket, err) {
@@ -304656,7 +304686,7 @@ function resume(stream) {
 /**
  * The `Sender` error event handler.
  *
- * @param {Error} The error
+ * @param {Error} err The error
  * @private
  */
 function senderOnError(err) {
@@ -324119,7 +324149,6 @@ const tslib_1 = __nccwpck_require__(61860);
  */
 __nccwpck_require__(97939);
 const events_1 = __nccwpck_require__(24434);
-const string_decoder_1 = __nccwpck_require__(13193);
 const stream_1 = __nccwpck_require__(2203);
 const package_json_1 = tslib_1.__importDefault(__nccwpck_require__(14538));
 const Easy_1 = __nccwpck_require__(42906);
@@ -324133,7 +324162,6 @@ const CurlWriteFunc_1 = __nccwpck_require__(41977);
 const CurlReadFunc_1 = __nccwpck_require__(75040);
 const bindings = __nccwpck_require__(16643);
 const { Curl: _Curl, CurlVersionInfo } = bindings;
-const decoder = new string_decoder_1.StringDecoder('utf8');
 // Handle used by curl instances created by the Curl wrapper.
 const multiHandle = new Multi_1.Multi();
 /**
@@ -324200,7 +324228,7 @@ class Curl extends events_1.EventEmitter {
     /**
      * Returns the number of handles currently open in the internal {@link Multi | `Multi`} handle being used.
      */
-    static getCount = multiHandle.getCount;
+    static getCount = multiHandle.getCount.bind(multiHandle);
     /**
      * Whether this instance is running or not ({@link perform | `perform()`} was called).
      *
@@ -324277,6 +324305,9 @@ class Curl extends events_1.EventEmitter {
     streamError = false;
     streamUserSuppliedProgressFunction = null;
     nextPauseFlags = null;
+    noProgress = true;
+    multiInUse;
+    isClosing = false;
     /**
      * @param cloneHandle {@link Easy | `Easy`} handle that should be used instead of creating a new one.
      */
@@ -324287,7 +324318,11 @@ class Curl extends events_1.EventEmitter {
         // callbacks called by libcurl
         handle.setOpt(Curl.option.WRITEFUNCTION, this.defaultWriteFunction.bind(this));
         handle.setOpt(Curl.option.HEADERFUNCTION, this.defaultHeaderFunction.bind(this));
-        handle.setOpt(Curl.option.USERAGENT, Curl.defaultUserAgent);
+        // a cloned handle already carries the USERAGENT (default or custom)
+        // copied from the original handle - it must not be overwritten here
+        if (!cloneHandle) {
+            handle.setOpt(Curl.option.USERAGENT, Curl.defaultUserAgent);
+        }
     }
     /**
      * Returns the unique ID of the Easy handle.
@@ -324306,8 +324341,9 @@ class Curl extends events_1.EventEmitter {
      * @protected
      */
     onError(error, errorCode) {
+        const streamError = this.streamError;
         this.resetInternalState();
-        this.emit('error', error, errorCode, this);
+        this.emit('error', streamError || error, errorCode, this);
     }
     /**
      * Callback called when this handle has finished the request.
@@ -324328,7 +324364,9 @@ class Curl extends events_1.EventEmitter {
         const dataRaw = isDataStorageEnabled
             ? (0, mergeChunks_1.mergeChunks)(this.chunks, this.chunksLength)
             : Buffer.alloc(0);
-        const data = isDataParsingEnabled ? decoder.write(dataRaw) : dataRaw;
+        // dataRaw is always a complete payload here, so a stateful decoder must
+        // not be used - leftover state would leak into the next decode
+        const data = isDataParsingEnabled ? dataRaw.toString('utf8') : dataRaw;
         const headers = this.getHeaders();
         const { code, data: status } = this.handle.getInfo(Curl.info.RESPONSE_CODE);
         // if this had the stream response flag we need to signal the end of the stream by pushing null to it.
@@ -324420,6 +324458,12 @@ class Curl extends events_1.EventEmitter {
             value = this.defaultHeaderFunction.bind(this);
         }
         const code = this.handle.setOpt(optionIdOrName, value);
+        if (code === CurlCode_1.CurlCode.CURLE_OK &&
+            (optionIdOrName === 'NOPROGRESS' ||
+                optionIdOrName === Curl.option.NOPROGRESS) &&
+            (typeof value === 'number' || typeof value === 'boolean')) {
+            this.noProgress = value;
+        }
         if (code !== CurlCode_1.CurlCode.CURLE_OK) {
             throw new Error(code === CurlCode_1.CurlCode.CURLE_UNKNOWN_OPTION
                 ? 'Unknown option given. First argument must be the option internal id or the option name. You can use the Curl.option constants.'
@@ -324508,7 +324552,16 @@ class Curl extends events_1.EventEmitter {
             typeof stream?.read !== 'function') {
             throw new Error('The passed value to setUploadStream does not looks like a stream object');
         }
+        // replacing a previously set stream: remove its listeners, otherwise its
+        // end/error/close events would keep mutating the shared upload state and
+        // could truncate or abort the new stream's upload
+        if (this.readFunctionStream) {
+            this.cleanupReadFunctionStreamEvents();
+        }
         this.readFunctionStream = stream;
+        this.streamReadFunctionShouldEnd = false;
+        this.streamReadFunctionShouldPause = false;
+        this.streamReadFunctionPaused = this.isRunning && this.handle.isPausedSend;
         const resumeIfPaused = () => {
             if (this.streamReadFunctionPaused) {
                 this.streamReadFunctionPaused = false;
@@ -324521,8 +324574,8 @@ class Curl extends events_1.EventEmitter {
                     // a connection that has already finished
                     // this can happen if some error has been throw
                     // in the meantime
-                    if (this.isRunning) {
-                        this.pause(CurlPause_1.CurlPause.Cont);
+                    if (this.isRunning && this.readFunctionStream === stream) {
+                        this.pause(this.handle.pauseFlags & ~CurlPause_1.CurlPause.Send);
                     }
                 });
             }
@@ -324687,21 +324740,27 @@ class Curl extends events_1.EventEmitter {
         const isStreamEnabled = this.features & CurlFeature_1.CurlFeature.StreamResponse || this.readFunctionStream;
         if (isStreamEnabled) {
             this.setProgressCallback(this.streamModeProgressFunction.bind(this));
-            this.setOpt('NOPROGRESS', false);
+            this.handle.setOpt(Curl.option.NOPROGRESS, false);
         }
         // Use custom Multi instance if set, otherwise use the default global one
         const multi = this.multiInstance || multiHandle;
         // On libcurl 8.17+ the multi handle uses the new CURLMOPT_NOTIFYFUNCTION API,
-        // and our NotifyCallback resolves the perform() promise while still inside
-        // curl_multi_socket_action. Microtask draining can then run the .then()
-        // synchronously and try to call curl_multi_remove_handle from there, which
-        // libcurl rejects with CURLM_RECURSIVE_API_CALL ("API function called from
-        // within callback"). Defer removeHandle to the next tick so libcurl has
-        // unwound its own call stack first.
+        // and our NotifyCallback settles the perform() promise while still inside
+        // curl_multi_socket_action. Calling curl_multi_remove_handle from there is
+        // rejected by libcurl with CURLM_RECURSIVE_API_CALL ("API function called
+        // from within callback").
+        //
+        // Since #455 the native side enters JS through a callback scope that only
+        // drains microtasks once curl_multi_socket_action has returned, so the
+        // .then() below no longer runs while libcurl is on the stack. The
+        // setImmediate is kept as a second guard for #439, at the cost of one extra
+        // event loop phase before `end` / `error` are emitted.
         //
         // See: https://github.com/JCMais/node-libcurl/issues/439
         const finalize = (cb) => {
             setImmediate(() => {
+                if (this.isClosing || !this.handle.isOpen)
+                    return;
                 try {
                     if (this.handle.isOpen && this.handle.isInsideMultiHandle) {
                         multi.removeHandle(this.handle);
@@ -324712,17 +324771,19 @@ class Curl extends events_1.EventEmitter {
                     // pattern does this), or the handle was already removed for any
                     // other reason, swallow — we still want to settle the request.
                 }
+                this.multiInUse = undefined;
                 cb();
             });
         };
-        multi
-            .perform(this.handle)
-            .then(() => {
-            finalize(() => this.onEnd());
-        })
-            .catch((error) => {
-            finalize(() => this.onError(error, error.code));
-        });
+        try {
+            const transfer = multi.perform(this.handle);
+            this.multiInUse = multi;
+            transfer.then(() => finalize(() => this.onEnd()), (error) => finalize(() => this.onError(error, error.code)));
+        }
+        catch (error) {
+            this.isRunning = false;
+            throw error;
+        }
         return this;
     }
     /**
@@ -324766,9 +324827,18 @@ class Curl extends events_1.EventEmitter {
     reset() {
         this.removeAllListeners();
         this.handle.reset();
+        this.resetInternalState(false);
+        this.noProgress = true;
+        // features are tied to the request lifecycle of this instance, not to the
+        // native handle, so they must be cleared here - otherwise things like the
+        // StreamResponse flag would leak into the next request (which is fatal for
+        // pooled handles, see curly's object pool)
+        this.features = CurlFeature_1.CurlFeature.Empty;
+        this.streamWriteFunctionHighWaterMark = undefined;
         // add callbacks back as reset will remove them
         this.handle.setOpt(Curl.option.WRITEFUNCTION, this.defaultWriteFunction.bind(this));
         this.handle.setOpt(Curl.option.HEADERFUNCTION, this.defaultHeaderFunction.bind(this));
+        this.handle.setOpt(Curl.option.USERAGENT, Curl.defaultUserAgent);
         return this;
     }
     /**
@@ -324782,8 +324852,9 @@ class Curl extends events_1.EventEmitter {
      */
     dupHandle(shouldCopyEventListeners = true) {
         const duplicatedHandle = new Curl(this.handle.dupHandle());
-        const eventsToCopy = ['end', 'error', 'data', 'header'];
+        const eventsToCopy = ['end', 'error', 'data', 'header', 'stream'];
         duplicatedHandle.features = this.features;
+        duplicatedHandle.noProgress = this.noProgress;
         if (shouldCopyEventListeners) {
             for (let i = 0; i < eventsToCopy.length; i += 1) {
                 const listeners = this.listeners(eventsToCopy[i]);
@@ -324819,32 +324890,65 @@ class Curl extends events_1.EventEmitter {
      * Official libcurl documentation: [`curl_easy_cleanup()`](http://curl.haxx.se/libcurl/c/curl_easy_cleanup.html)
      */
     close() {
-        if (!this.handle.isOpen) {
+        if (this.isClosing || !this.handle.isOpen)
             return;
+        this.isClosing = true;
+        const finish = () => {
+            if (this.handle.isInsideMultiHandle) {
+                const multi = this.multiInUse ?? multiHandle;
+                multi.removeHandle(this.handle);
+            }
+            this.removeAllListeners();
+            this.cleanupReadFunctionStreamEvents();
+            this.handle.setOpt(Curl.option.WRITEFUNCTION, null);
+            this.handle.setOpt(Curl.option.HEADERFUNCTION, null);
+            this.handle.close();
+            this.isRunning = false;
+            this.multiInUse = undefined;
+        };
+        try {
+            finish();
         }
-        this.removeAllListeners();
-        if (this.handle.isInsideMultiHandle) {
-            multiHandle.removeHandle(this.handle);
+        catch (error) {
+            const code = error?.code;
+            if (code === CurlCode_1.CurlMultiCode.CURLM_RECURSIVE_API_CALL ||
+                code === CurlCode_1.CurlMultiCode.CURLM_BAD_HANDLE) {
+                // A callback can close the Curl or its Multi while libcurl is still on
+                // the stack. Retry after the socket action and any pending cleanup.
+                setImmediate(() => {
+                    try {
+                        finish();
+                    }
+                    finally {
+                        this.isClosing = false;
+                    }
+                });
+                return;
+            }
+            this.isClosing = false;
+            throw error;
         }
-        this.handle.setOpt(Curl.option.WRITEFUNCTION, null);
-        this.handle.setOpt(Curl.option.HEADERFUNCTION, null);
-        this.handle.close();
+        this.isClosing = false;
     }
     /**
      * This is used to reset a few properties to their pre-request state.
      */
-    resetInternalState() {
+    resetInternalState(resetHandleOptions = true) {
         this.isRunning = false;
         this.chunks = [];
         this.chunksLength = 0;
         this.headerChunks = [];
         this.headerChunksLength = 0;
         const wasStreamEnabled = this.writeFunctionStream || this.readFunctionStream;
-        if (wasStreamEnabled) {
+        if (wasStreamEnabled && resetHandleOptions && this.handle.isOpen) {
             this.setProgressCallback(null);
+            // perform() sets NOPROGRESS to false when streams are used - restore it,
+            // otherwise libcurl would enable its built-in progress meter (which
+            // writes to stderr) for the next requests made with this same instance
+            this.handle.setOpt(Curl.option.NOPROGRESS, this.noProgress);
         }
         // reset back the READFUNCTION if there was a stream we were reading from
-        if (this.readFunctionStream) {
+        if (this.readFunctionStream && resetHandleOptions && this.handle.isOpen) {
             this.setOpt('READFUNCTION', null);
         }
         // these are mostly streams related, as these options are not persisted between requests
@@ -324857,6 +324961,8 @@ class Curl extends events_1.EventEmitter {
         this.streamReadFunctionPaused = false;
         // common
         this.streamPauseNext = false;
+        this.streamPendingReadSize = 0;
+        this.nextPauseFlags = null;
         this.streamContinueNext = false;
         this.streamError = false;
         this.streamUserSuppliedProgressFunction = null;
@@ -324883,7 +324989,7 @@ class Curl extends events_1.EventEmitter {
             ? (0, mergeChunks_1.mergeChunks)(this.headerChunks, this.headerChunksLength)
             : Buffer.alloc(0);
         return isHeaderParsingEnabled
-            ? (0, parseHeaders_1.parseHeaders)(decoder.write(headersRaw))
+            ? (0, parseHeaders_1.parseHeaders)(headersRaw.toString('utf8'))
             : headersRaw;
     }
     /**
@@ -324935,6 +325041,10 @@ class Curl extends events_1.EventEmitter {
                 autoDestroy: true,
                 highWaterMark: this.streamWriteFunctionHighWaterMark,
                 destroy(error, cb) {
+                    if (handle.writeFunctionStream !== writeFunctionStream) {
+                        cb(error);
+                        return;
+                    }
                     handle.streamError =
                         error ||
                             new Error('Curl response stream was unexpectedly destroyed');
@@ -324958,9 +325068,32 @@ class Curl extends events_1.EventEmitter {
                     cb(null);
                 },
                 read(size) {
+                    if (handle.writeFunctionStream !== writeFunctionStream)
+                        return;
                     handle.streamPendingReadSize += size;
                     if (handle.handle.isPausedRecv && handle.isRunning) {
                         handle.nextPauseFlags = handle.handle.pauseFlags & ~CurlPause_1.CurlPause.Recv;
+                        // unpause on the next event loop iteration - this read() call can
+                        // be running from inside the WRITEFUNCTION itself (via push), in
+                        // which case libcurl is still inside its own stack. Waiting for
+                        // the progress callback to consume nextPauseFlags is not enough:
+                        // a paused transfer generates no events, so the unpause could be
+                        // delayed by up to a second (libcurl's internal progress timer)
+                        setImmediate(() => {
+                            if (handle.writeFunctionStream === writeFunctionStream &&
+                                handle.isRunning &&
+                                handle.handle.isPausedRecv &&
+                                handle.streamPendingReadSize > 0) {
+                                handle.nextPauseFlags = null;
+                                try {
+                                    handle.pause(handle.handle.pauseFlags & ~CurlPause_1.CurlPause.Recv);
+                                }
+                                catch {
+                                    // the transfer finished or errored in the meantime - the
+                                    // error itself is handled by the usual error paths
+                                }
+                            }
+                        });
                     }
                 },
             });
@@ -324979,8 +325112,12 @@ class Curl extends events_1.EventEmitter {
             const headers = this.getHeaders();
             const { code, data: status } = this.handle.getInfo(Curl.info.RESPONSE_CODE);
             if (code !== CurlCode_1.CurlCode.CURLE_OK) {
-                const error = new Error('Could not get status code of request');
-                this.emit('error', error, code, this);
+                // do not emit 'error' directly from here: returning -1 below fails
+                // the transfer, which already emits 'error' through the regular
+                // error path - a direct emit would produce two 'error' events for
+                // the same request (and crash the process when the first handler
+                // removed all listeners, like the curly object pool does)
+                this.streamError = new Error('Could not get status code of request');
                 return -1;
             }
             // let's emit the event only in the next iteration of the event loop
@@ -324991,10 +325128,19 @@ class Curl extends events_1.EventEmitter {
             return CurlWriteFunc_1.CurlWriteFunc.Pause;
         }
         // write to the stream
-        if (!this.streamPendingReadSize) {
+        // libcurl chunk sizes rarely align with the read sizes requested by the
+        // stream, so the counter must pause on <= 0, not only on exactly 0 -
+        // otherwise once it crosses below zero backpressure would never be
+        // applied again
+        if (this.streamPendingReadSize <= 0) {
             return CurlWriteFunc_1.CurlWriteFunc.Pause;
         }
         this.streamPendingReadSize -= chunk.length;
+        if (this.streamPendingReadSize < 0) {
+            // the surplus delivered above what was requested is already inside the
+            // stream buffer and accounted for by the stream itself
+            this.streamPendingReadSize = 0;
+        }
         this.writeFunctionStream.push(chunk);
         return size * nmemb;
     }
@@ -325553,47 +325699,56 @@ const create = (defaultOptions = {}) => {
     };
     function curly(url, options = {}) {
         const curlHandle = getFromPool();
-        curlHandle.enable(CurlFeature_1.CurlFeature.NoDataParsing);
-        curlHandle.setOpt('URL', `${options.curlyBaseUrl || ''}${url}`);
         const finalOptions = {
             ...defaultOptions,
             ...options,
         };
-        for (const key of Object.keys(finalOptions)) {
-            const keyTyped = key;
-            const optionName = keyTyped in CurlOption_1.CurlOptionCamelCaseMap
-                ? CurlOption_1.CurlOptionCamelCaseMap[keyTyped]
-                : keyTyped;
-            // if it begins with curly we do not set it on the curlHandle
-            // as it's an specific option for curly
-            if (optionName.startsWith('curly'))
-                continue;
-            // @ts-ignore @TODO Try to type this
-            curlHandle.setOpt(optionName, finalOptions[key]);
-        }
-        // streams!
         const { curlyStreamResponse, curlyStreamResponseHighWaterMark, curlyStreamUpload, curlyMimePost, } = finalOptions;
-        const isUsingStream = !!(curlyStreamResponse || curlyStreamUpload);
-        if (finalOptions.curlyProgressCallback) {
-            if (typeof finalOptions.curlyProgressCallback !== 'function') {
-                throw new TypeError('curlyProgressCallback must be a function with signature (number, number, number, number) => number');
+        // any error thrown while setting up the handle must reject the returned
+        // promise (not propagate synchronously) and release the acquired handle
+        // back to the pool, otherwise it would leak
+        try {
+            curlHandle.enable(CurlFeature_1.CurlFeature.NoDataParsing);
+            curlHandle.setOpt('URL', `${options.curlyBaseUrl || ''}${url}`);
+            for (const key of Object.keys(finalOptions)) {
+                const keyTyped = key;
+                const optionName = keyTyped in CurlOption_1.CurlOptionCamelCaseMap
+                    ? CurlOption_1.CurlOptionCamelCaseMap[keyTyped]
+                    : keyTyped;
+                // if it begins with curly we do not set it on the curlHandle
+                // as it's an specific option for curly
+                if (optionName.startsWith('curly'))
+                    continue;
+                // @ts-ignore @TODO Try to type this
+                curlHandle.setOpt(optionName, finalOptions[key]);
             }
-            const fnToCall = isUsingStream
-                ? 'setStreamProgressCallback'
-                : 'setProgressCallback';
-            curlHandle[fnToCall](finalOptions.curlyProgressCallback);
-        }
-        if (curlyStreamResponse) {
-            curlHandle.enable(CurlFeature_1.CurlFeature.StreamResponse);
-            if (curlyStreamResponseHighWaterMark) {
-                curlHandle.setStreamResponseHighWaterMark(curlyStreamResponseHighWaterMark);
+            // streams!
+            const isUsingStream = !!(curlyStreamResponse || curlyStreamUpload);
+            if (finalOptions.curlyProgressCallback) {
+                if (typeof finalOptions.curlyProgressCallback !== 'function') {
+                    throw new TypeError('curlyProgressCallback must be a function with signature (number, number, number, number) => number');
+                }
+                const fnToCall = isUsingStream
+                    ? 'setStreamProgressCallback'
+                    : 'setProgressCallback';
+                curlHandle[fnToCall](finalOptions.curlyProgressCallback);
+            }
+            if (curlyStreamResponse) {
+                curlHandle.enable(CurlFeature_1.CurlFeature.StreamResponse);
+                if (curlyStreamResponseHighWaterMark) {
+                    curlHandle.setStreamResponseHighWaterMark(curlyStreamResponseHighWaterMark);
+                }
+            }
+            if (curlyStreamUpload) {
+                curlHandle.setUploadStream(curlyStreamUpload);
+            }
+            if (curlyMimePost && curlyMimePost.length > 0) {
+                curlHandle.setMimePost(curlyMimePost);
             }
         }
-        if (curlyStreamUpload) {
-            curlHandle.setUploadStream(curlyStreamUpload);
-        }
-        if (curlyMimePost && curlyMimePost.length > 0) {
-            curlHandle.setMimePost(curlyMimePost);
+        catch (error) {
+            returnToPool(curlHandle);
+            return Promise.reject(error);
         }
         const lowerCaseHeadersIfNecessary = (headers) => {
             // in-place modification
@@ -325636,14 +325791,21 @@ const create = (defaultOptions = {}) => {
                 let contentType = (contentTypeEntry ? contentTypeEntry[1] : '');
                 // remove the metadata of the content-type, like charset
                 // See https://tools.ietf.org/html/rfc7231#section-3.1.1.5
-                contentType = contentType.split(';')[0];
-                const responseBodyParsers = {
-                    ...curly.defaultResponseBodyParsers,
-                    ...finalOptions.curlyResponseBodyParsers,
-                };
+                // media types are case-insensitive (RFC 7231 section 3.1.1.1)
+                contentType = contentType.split(';')[0].trim().toLowerCase();
+                // user supplied parsers must be checked before the default ones,
+                // otherwise they would never match anything not already covered by the
+                // defaults, as the default '*' parser matches everything
+                const userResponseBodyParsers = finalOptions.curlyResponseBodyParsers || {};
+                const responseBodyParsers = [
+                    ...Object.entries(userResponseBodyParsers),
+                    ...Object.entries(curly.defaultResponseBodyParsers).filter(([contentTypeFormat]) => !(contentTypeFormat in userResponseBodyParsers)),
+                ];
                 let foundParser = finalOptions.curlyResponseBodyParser;
+                let wildcardParser = undefined;
                 if (typeof foundParser === 'undefined') {
-                    for (const [contentTypeFormat, parser] of Object.entries(responseBodyParsers)) {
+                    for (const [contentTypeFormatRaw, parser] of responseBodyParsers) {
+                        const contentTypeFormat = contentTypeFormatRaw.toLowerCase();
                         if (typeof parser !== 'function') {
                             return reject(new TypeError(`Response body parser for ${contentTypeFormat} must be a function`));
                         }
@@ -325652,8 +325814,10 @@ const create = (defaultOptions = {}) => {
                             break;
                         }
                         else if (contentTypeFormat === '*') {
-                            foundParser = parser;
-                            break;
+                            // '*' matches everything - only use it if nothing more specific matches
+                            if (!wildcardParser) {
+                                wildcardParser = parser;
+                            }
                         }
                         else {
                             const partsFormat = contentTypeFormat.split('/');
@@ -325664,6 +325828,9 @@ const create = (defaultOptions = {}) => {
                                 break;
                             }
                         }
+                    }
+                    if (typeof foundParser === 'undefined') {
+                        foundParser = wildcardParser;
                     }
                 }
                 if (foundParser && typeof foundParser !== 'function') {
@@ -325690,6 +325857,13 @@ const create = (defaultOptions = {}) => {
                 // has been resolved with it
                 // so instead of rejecting the original promise
                 // we are emitting the error event on the stream
+                //
+                // note: emit (not stream.destroy(error)) is intentional - the
+                // response stream has a custom _destroy that swallows the passed
+                // error (it is resurfaced through this very code path), so
+                // destroy(error) here would silently drop it. Per Node.js stream
+                // conventions, consumers must attach an 'error' listener (async
+                // iterators and pipeline() do this automatically).
                 if (stream) {
                     stream.emit('error', errorToUse);
                 }
@@ -325769,6 +325943,50 @@ If you want just a single function to handle all content-types, you can use the 
  */
 exports.curly = create();
 //# sourceMappingURL=curly.js.map
+
+/***/ }),
+
+/***/ 38717:
+/***/ ((__unused_webpack_module, exports) => {
+
+"use strict";
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.CurlAltSvc = void 0;
+/**
+ * Copyright (c) Jonathan Cardoso Machado. All Rights Reserved.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ */
+/**
+ * Object with bit flags to be used with the {@link "Curl".Curl.setOpt | `Curl#setOpt`} option `ALTSVC_CTRL`.
+ *
+ * `CURLALTSVC_H1` becomes `CurlAltSvc.H1`
+ *
+ * @public
+ */
+var CurlAltSvc;
+(function (CurlAltSvc) {
+    /**
+     * Do not write the alt-svc cache back to the file specified with the
+     * `ALTSVC` option even if it gets updated.
+     */
+    CurlAltSvc[CurlAltSvc["ReadonlyFile"] = 4] = "ReadonlyFile";
+    /**
+     * Accept alternative services offered over HTTP/1.1.
+     */
+    CurlAltSvc[CurlAltSvc["H1"] = 8] = "H1";
+    /**
+     * Accept alternative services offered over HTTP/2.
+     */
+    CurlAltSvc[CurlAltSvc["H2"] = 16] = "H2";
+    /**
+     * Accept alternative services offered over HTTP/3.
+     */
+    CurlAltSvc[CurlAltSvc["H3"] = 32] = "H3";
+})(CurlAltSvc || (exports.CurlAltSvc = CurlAltSvc = {}));
+//# sourceMappingURL=CurlAltSvc.js.map
 
 /***/ }),
 
@@ -326224,6 +326442,10 @@ var CurlFileType;
     CurlFileType[CurlFileType["NamedPipe"] = 5] = "NamedPipe";
     CurlFileType[CurlFileType["Socket"] = 6] = "Socket";
     CurlFileType[CurlFileType["Door"] = 7] = "Door";
+    /**
+     * Is possible only on Sun Solaris now
+     */
+    CurlFileType[CurlFileType["Unknown"] = 8] = "Unknown";
 })(CurlFileType || (exports.CurlFileType = CurlFileType = {}));
 //# sourceMappingURL=CurlFileType.js.map
 
@@ -326693,7 +326915,7 @@ var CurlMimeOpt;
 /***/ }),
 
 /***/ 40711:
-/***/ ((__unused_webpack_module, exports) => {
+/***/ ((__unused_webpack_module, exports, __nccwpck_require__) => {
 
 "use strict";
 
@@ -326705,26 +326927,33 @@ exports.CurlMultiNetworkChanged = void 0;
  * This source code is licensed under the MIT license found in the
  * LICENSE file in the root directory of this source tree.
  */
-// https://github.com/curl/curl/blob/00cb679c04ef9e0f30bd99c9dcc58c1e1928c01a/include/curl/multi.h#L410
+const Curl_1 = __nccwpck_require__(69934);
+const hasSeparateFlags = Curl_1.Curl.isVersionGreaterOrEqualThan(8, 20, 0);
 /**
- * To be used with the `NETRC` option
+ * To be used with the `NETWORK_CHANGED` Multi option (libcurl 8.16+).
+ * Before libcurl 8.20, all three flags clear both caches.
  *
- * `CURLMNC_CLEAR_CONNS` becomes `CurlMultiNetworkChanged.ClearConns`
+ * `CURLMNWC_CLEAR_CONNS` becomes `CurlMultiNetworkChanged.ClearConns`
  *
  * @public
  */
 var CurlMultiNetworkChanged;
 (function (CurlMultiNetworkChanged) {
     /**
+     * Tells libcurl to clear "everything" that could be related to the
+     * previous network setup.
+     */
+    CurlMultiNetworkChanged[CurlMultiNetworkChanged["ClearAll"] = 1] = "ClearAll";
+    /**
      * Tells libcurl to prevent further reuse of existing connections.
      * Connections that are idle will be closed. Ongoing transfers
      * will continue with the connection they have.
      */
-    CurlMultiNetworkChanged[CurlMultiNetworkChanged["ClearConns"] = 1] = "ClearConns";
+    CurlMultiNetworkChanged[CurlMultiNetworkChanged["ClearConns"] = hasSeparateFlags ? 1 << 1 : 1 << 0] = "ClearConns";
     /**
      * Tells libcurl to clear the DNS cache.
      */
-    CurlMultiNetworkChanged[CurlMultiNetworkChanged["ClearDns"] = 1] = "ClearDns";
+    CurlMultiNetworkChanged[CurlMultiNetworkChanged["ClearDns"] = hasSeparateFlags ? 1 << 2 : 1 << 0] = "ClearDns";
 })(CurlMultiNetworkChanged || (exports.CurlMultiNetworkChanged = CurlMultiNetworkChanged = {}));
 //# sourceMappingURL=CurlMultiNetworkChanged.js.map
 
@@ -327361,21 +327590,25 @@ var CurlSshKeyType;
      */
     CurlSshKeyType[CurlSshKeyType["Unknown"] = 0] = "Unknown";
     /**
+     * RSA1 key (obsolete SSH protocol version 1)
+     */
+    CurlSshKeyType[CurlSshKeyType["Rsa1"] = 1] = "Rsa1";
+    /**
      * RSA key
      */
-    CurlSshKeyType[CurlSshKeyType["Rsa"] = 1] = "Rsa";
+    CurlSshKeyType[CurlSshKeyType["Rsa"] = 2] = "Rsa";
     /**
      * DSS key
      */
-    CurlSshKeyType[CurlSshKeyType["Dss"] = 2] = "Dss";
+    CurlSshKeyType[CurlSshKeyType["Dss"] = 3] = "Dss";
     /**
      * ECDSA key
      */
-    CurlSshKeyType[CurlSshKeyType["Ecdsa"] = 3] = "Ecdsa";
+    CurlSshKeyType[CurlSshKeyType["Ecdsa"] = 4] = "Ecdsa";
     /**
      * ED25519 key
      */
-    CurlSshKeyType[CurlSshKeyType["Ed25519"] = 4] = "Ed25519";
+    CurlSshKeyType[CurlSshKeyType["Ed25519"] = 5] = "Ed25519";
 })(CurlSshKeyType || (exports.CurlSshKeyType = CurlSshKeyType = {}));
 /**
  * SSH host key match results for use with {@link https://curl.se/libcurl/c/CURLOPT_SSH_HOSTKEYFUNCTION.html | CURLOPT_SSH_HOSTKEYFUNCTION}
@@ -327396,6 +327629,10 @@ var CurlSshKeyMatch;
      * The host key is rejected, the connection is canceled.
      */
     CurlSshKeyMatch[CurlSshKeyMatch["Mismatch"] = 1] = "Mismatch";
+    /**
+     * No matching host/key was found (reported by CURLOPT_SSH_KEYFUNCTION).
+     */
+    CurlSshKeyMatch[CurlSshKeyMatch["Missing"] = 2] = "Missing";
 })(CurlSshKeyMatch || (exports.CurlSshKeyMatch = CurlSshKeyMatch = {}));
 //# sourceMappingURL=CurlSshKey.js.map
 
@@ -327774,11 +328011,18 @@ var CurlVersion;
      * Unicode support on Windows
      */
     CurlVersion[CurlVersion["Unicode"] = 134217728] = "Unicode";
-    // TODO(jonathan): when we add HSTS support - add it in here as 1 << 28
+    /**
+     * HSTS is supported
+     */
+    CurlVersion[CurlVersion["Hsts"] = 268435456] = "Hsts";
     /**
      * libgsasl is supported
      */
     CurlVersion[CurlVersion["Gsasl"] = 536870912] = "Gsasl";
+    /**
+     * The libcurl API is thread-safe
+     */
+    CurlVersion[CurlVersion["ThreadSafe"] = 1073741824] = "ThreadSafe";
 })(CurlVersion || (exports.CurlVersion = CurlVersion = {}));
 //# sourceMappingURL=CurlVersion.js.map
 
@@ -327941,7 +328185,7 @@ var SocketState;
  * This source code is licensed under the MIT license found in the
  * LICENSE file in the root directory of this source tree.
  */
-// This file was generated by scripts/build-constants.js on 2025-11-13T02:10:36.480Z
+// This file was generated by scripts/build-constants.js on 2026-06-11T11:59:16.392Z
 // Do not edit manually
 Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.CurlOptionCamelCaseMap = void 0;
@@ -328761,7 +329005,7 @@ exports.CurlOptionCamelCaseMap = {
      */
     preProxy: 'PRE_PROXY',
     /**
-     * Commands to run just before transfer.
+     * Commands to run immediately before transfer.
      *
      * Official libcurl documentation: [https://curl.haxx.se/libcurl/c/CURLOPT_PREQUOTE.html](https://curl.haxx.se/libcurl/c/CURLOPT_PREQUOTE.html)
      */
@@ -329337,13 +329581,13 @@ exports.CurlOptionCamelCaseMap = {
      */
     sslversion: 'SSLVERSION',
     /**
-     * This HTTP/2 stream depends on another.
+     * Deprecated option This HTTP/2 stream depends on another.
      *
      * Official libcurl documentation: [https://curl.haxx.se/libcurl/c/CURLOPT_STREAM_DEPENDS.html](https://curl.haxx.se/libcurl/c/CURLOPT_STREAM_DEPENDS.html)
      */
     streamDepends: 'STREAM_DEPENDS',
     /**
-     * This HTTP/2 stream depends on another exclusively.
+     * Deprecated option This HTTP/2 stream depends on another exclusively.
      *
      * Official libcurl documentation: [https://curl.haxx.se/libcurl/c/CURLOPT_STREAM_DEPENDS_E.html](https://curl.haxx.se/libcurl/c/CURLOPT_STREAM_DEPENDS_E.html)
      */
@@ -329637,6 +329881,7 @@ tslib_1.__exportStar(__nccwpck_require__(24512), exports);
 tslib_1.__exportStar(__nccwpck_require__(94643), exports);
 tslib_1.__exportStar(__nccwpck_require__(88213), exports);
 // enums
+tslib_1.__exportStar(__nccwpck_require__(38717), exports);
 tslib_1.__exportStar(__nccwpck_require__(39240), exports);
 tslib_1.__exportStar(__nccwpck_require__(87617), exports);
 tslib_1.__exportStar(__nccwpck_require__(1207), exports);
@@ -329780,15 +330025,18 @@ function parseHeaders(headersString) {
             isStatusLine = true;
             continue;
         }
-        const header = headers[i].split(/:\s(.+)/);
-        if (header[0].toUpperCase() === 'SET-COOKIE') {
+        // the whitespace after the colon is optional (RFC 7230, header-field = field-name ":" OWS field-value OWS)
+        const colonIndex = headers[i].indexOf(':');
+        const headerName = colonIndex === -1 ? headers[i] : headers[i].slice(0, colonIndex);
+        const headerValue = colonIndex === -1 ? '' : headers[i].slice(colonIndex + 1).trim();
+        if (headerName.toUpperCase() === 'SET-COOKIE') {
             if (!currHeaders['Set-Cookie']) {
                 currHeaders['Set-Cookie'] = [];
             }
-            currHeaders['Set-Cookie'].push(header[1]);
+            currHeaders['Set-Cookie'].push(headerValue);
         }
         else {
-            currHeaders[header[0]] = header[1];
+            currHeaders[headerName] = headerValue;
         }
     }
     return result;
@@ -334382,7 +334630,7 @@ module.exports = /*#__PURE__*/JSON.parse('[[[0,44],"disallowed_STD3_valid"],[[45
 /***/ ((module) => {
 
 "use strict";
-module.exports = /*#__PURE__*/JSON.parse('{"name":"node-libcurl","version":"5.1.2","description":"The fastest http(s) client (and much more) for Node.js - Node.js bindings for libcurl","keywords":["node-curl","curl","libcurl","node-libcurl","axios","request"],"homepage":"https://github.com/JCMais/node-libcurl","bugs":{"url":"https://github.com/JCMais/node-libcurl/issues"},"repository":{"type":"git","url":"git://github.com/JCMais/node-libcurl.git"},"license":"MIT","author":"Jonathan Cardoso <me@jonathancardoso.com>","type":"commonjs","main":"./dist/index.js","types":"./dist/index.d.ts","files":["binding.gyp","dist","scripts","src","vcpkg.template.json","vcpkg-configuration.json","overlays"],"binary":{"module_name":"node_libcurl","module_path":"./lib/binding/","remote_path":"./v{version}/","package_name":"{module_name}-v{version}-{node_abi}-{platform}-{arch}-{libc}.tar.gz","host":"https://github.com/JCMais/node-libcurl/releases/download"},"lint-staged":{"*.{cpp,cc,h}":["clang-format -style=file -i"],"*.{ts,js}":["prettier","eslint --fix"],"package.json":["sort-package-json","prettier"]},"dependencies":{"@mapbox/node-pre-gyp":"2.0.3","env-paths":"2.2.0","node-addon-api":"8.5.0","node-gyp":"12.3.0","npmlog":"7.0.1","rimraf":"5.0.5","tslib":"2.6.2"},"devDependencies":{"@commitlint/cli":"18.4.3","@electron/rebuild":"4.0.1","@eslint/eslintrc":"3.3.1","@eslint/js":"9.36.0","@microsoft/api-documenter":"7.23.12","@microsoft/api-extractor":"7.38.3","@octokit/rest":"^20.0.2","@types/body-parser":"1.19.5","@types/cookie-parser":"1.4.8","@types/express":"4.17.21","@types/formidable":"3.4.5","@types/node":"22.18.6","@vitest/coverage-v8":"3.2.4","cheerio":"1.0.0-rc.3","clang-format":"1.8.0","cookie-parser":"1.4.7","electron":"38.2.0","eslint":"9.36.0","eslint-plugin-prettier":"5.5.4","express":"4.21.2","formidable":"3.5.2","globals":"15.14.0","http-auth":"4.2.0","http-auth-connect":"1.0.6","husky":"9.1.7","lint-staged":"15.2.0","node-abi":"^3.71.0","np":"10.2.0","prettier":"3.6.2","progress":"2.0.3","semver":"7.7.2","sort-package-json":"3.4.0","tsx":"4.20.6","typedoc":"0.28.13","typedoc-plugin-ga":"^1.0.5","typedoc-plugin-nojekyll":"1.0.1","typescript":"5.9.2","typescript-eslint":"8.44.1","vitest":"3.2.4","ws":"8.18.3"},"engines":{"node":">=22.14"},"publishConfig":{"executableFiles":["scripts/arm/publish-binary.sh","scripts/ci/build-brotli.sh","scripts/ci/build-cares.sh","scripts/ci/build-heimdal.sh","scripts/ci/build-kerberos.sh","scripts/ci/build-libcurl.sh","scripts/ci/build-libiconv.sh","scripts/ci/build-libidn2.sh","scripts/ci/build-libssh2.sh","scripts/ci/build-libunistring.sh","scripts/ci/build-ncurses.sh","scripts/ci/build-nghttp2.sh","scripts/ci/build-nghttp3.sh","scripts/ci/build-ngtcp2.sh","scripts/ci/build-openldap.sh","scripts/ci/build-openssl.sh","scripts/ci/build-zlib.sh","scripts/ci/build-zstd.sh","scripts/ci/build.sh","scripts/ci/download-and-unpack.sh","scripts/ci/get-latest-libcurl-version.sh","scripts/ci/utils/gsort.sh","scripts/gyp-macos-postbuild.sh"]},"np":{"cleanup":false},"scripts":{"ae":"api-extractor run --local --verbose","brute-force-leak-test:run":"node --inspect --expose_gc -r ts-node/register ./tools/brute-force-leak-test.ts","brute-force-leak-test:run:debug:gdb":"gdb --args node --inspect --expose_gc -r ts-node/register ./tools/brute-force-leak-test.ts","brute-force-leak-test:server":"http-server ./tools/brute-force-server-static-folder -p 8080 -s","build:dist":"tsc","clean":"pnpm clean:build && pnpm clean:dist","clean:build":"rimraf build","clean:dist":"rimraf dist tsconfig.tsbuildinfo","gen:compile_commands":"node-pre-gyp configure -- -f compile_commands_json && cp ./build/Debug/compile_commands.json ./compile_commands.json","gen:constants":"node scripts/build-constants.js","gen:docs":"typedoc","preinstall":"node scripts/vcpkg-setup.js","install":"node-pre-gyp install --fallback-to-build","postinstall":"node scripts/postinstall","lint":"eslint lib/ scripts/ test/ examples/","pregyp":"node-pre-gyp","prettier":"prettier --write","prettier:all":"pnpm prettier lib/**/*.ts tools/**/*.js scripts/**/*.js test/**/*.ts examples/**/*.js","test":"vitest run --testTimeout=60000","test:coverage":"pnpm test -- --coverage.enabled=true","test:stress":"vitest run --config vitest.stress.config.ts","test:watch":"vitest --testTimeout=60000","preversion":"pnpm lint && pnpm clean:dist && pnpm build:dist"}}');
+module.exports = /*#__PURE__*/JSON.parse('{"name":"node-libcurl","version":"5.2.0","description":"The fastest http(s) client (and much more) for Node.js - Node.js bindings for libcurl","keywords":["node-curl","curl","libcurl","node-libcurl","axios","request"],"homepage":"https://github.com/JCMais/node-libcurl","bugs":{"url":"https://github.com/JCMais/node-libcurl/issues"},"repository":{"type":"git","url":"git://github.com/JCMais/node-libcurl.git"},"license":"MIT","author":"Jonathan Cardoso <me@jonathancardoso.com>","type":"commonjs","main":"./dist/index.js","types":"./dist/index.d.ts","files":["binding.gyp","dist","scripts","src","vcpkg.template.json","vcpkg-configuration.json","overlays"],"binary":{"module_name":"node_libcurl","module_path":"./lib/binding/","remote_path":"./v{version}/","package_name":"{module_name}-v{version}-{node_abi}-{platform}-{arch}-{libc}.tar.gz","host":"https://github.com/JCMais/node-libcurl/releases/download"},"lint-staged":{"*.{cpp,cc,h}":["clang-format -style=file -i"],"*.{ts,js}":["prettier","eslint --fix"],"package.json":["sort-package-json","prettier"]},"dependencies":{"@mapbox/node-pre-gyp":"2.0.3","env-paths":"2.2.0","node-addon-api":"8.5.0","node-gyp":"12.3.0","npmlog":"7.0.1","rimraf":"5.0.5","tslib":"2.6.2"},"devDependencies":{"@commitlint/cli":"18.4.3","@electron/rebuild":"4.0.1","@eslint/eslintrc":"3.3.1","@eslint/js":"9.36.0","@microsoft/api-documenter":"7.23.12","@microsoft/api-extractor":"7.38.3","@octokit/rest":"^20.0.2","@types/body-parser":"1.19.5","@types/cookie-parser":"1.4.8","@types/express":"4.17.21","@types/formidable":"3.4.5","@types/node":"22.18.6","@vitest/coverage-v8":"3.2.4","cheerio":"1.0.0-rc.3","clang-format":"1.8.0","cookie-parser":"1.4.7","electron":"38.2.0","eslint":"9.36.0","eslint-plugin-prettier":"5.5.4","express":"4.21.2","formidable":"3.5.2","globals":"15.14.0","http-auth":"4.2.0","http-auth-connect":"1.0.6","husky":"9.1.7","lint-staged":"15.2.0","node-abi":"^3.71.0","np":"10.2.0","prettier":"3.6.2","progress":"2.0.3","semver":"7.7.2","sort-package-json":"3.4.0","tsx":"4.20.6","typedoc":"0.28.13","typedoc-plugin-ga":"^1.0.5","typedoc-plugin-nojekyll":"1.0.1","typescript":"5.9.2","typescript-eslint":"8.44.1","vitest":"3.2.4","ws":"8.18.3"},"engines":{"node":">=22.14"},"publishConfig":{"executableFiles":["scripts/arm/publish-binary.sh","scripts/ci/build-brotli.sh","scripts/ci/build-cares.sh","scripts/ci/build-heimdal.sh","scripts/ci/build-kerberos.sh","scripts/ci/build-libcurl.sh","scripts/ci/build-libiconv.sh","scripts/ci/build-libidn2.sh","scripts/ci/build-libssh2.sh","scripts/ci/build-libunistring.sh","scripts/ci/build-ncurses.sh","scripts/ci/build-nghttp2.sh","scripts/ci/build-nghttp3.sh","scripts/ci/build-ngtcp2.sh","scripts/ci/build-openldap.sh","scripts/ci/build-openssl.sh","scripts/ci/build-zlib.sh","scripts/ci/build-zstd.sh","scripts/ci/build.sh","scripts/ci/download-and-unpack.sh","scripts/ci/get-latest-libcurl-version.sh","scripts/ci/utils/gsort.sh","scripts/gyp-macos-postbuild.sh"]},"np":{"cleanup":false},"scripts":{"ae":"api-extractor run --local --verbose","brute-force-leak-test:run":"node --inspect --expose_gc -r ts-node/register ./tools/brute-force-leak-test.ts","brute-force-leak-test:run:debug:gdb":"gdb --args node --inspect --expose_gc -r ts-node/register ./tools/brute-force-leak-test.ts","brute-force-leak-test:server":"http-server ./tools/brute-force-server-static-folder -p 8080 -s","build:dist":"tsc","clean":"pnpm clean:build && pnpm clean:dist","clean:build":"rimraf build","clean:dist":"rimraf dist tsconfig.tsbuildinfo","gen:compile_commands":"node-pre-gyp configure -- -f compile_commands_json && cp ./build/Debug/compile_commands.json ./compile_commands.json","gen:constants":"node scripts/build-constants.js","gen:docs":"typedoc","preinstall":"node scripts/vcpkg-setup.js","install":"node-pre-gyp install --fallback-to-build","postinstall":"node scripts/postinstall","lint":"eslint lib/ scripts/ test/ examples/","pregyp":"node-pre-gyp","prettier":"prettier --write","prettier:all":"pnpm prettier lib/**/*.ts tools/**/*.js scripts/**/*.js test/**/*.ts examples/**/*.js","test":"vitest run --testTimeout=60000","test:coverage":"pnpm test -- --coverage.enabled=true","test:stress":"vitest run --config vitest.stress.config.ts","test:watch":"vitest --testTimeout=60000","preversion":"pnpm lint && pnpm clean:dist && pnpm build:dist"}}');
 
 /***/ }),
 
