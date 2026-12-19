@@ -5,6 +5,11 @@ module.exports = {
   plugins: config.plugins.map((plugin) => {
     const name = Array.isArray(plugin) ? plugin[0] : plugin;
 
+    // semantic-release-gitmoji only supports releases before v26. Keep KOJ's rules and templates.
+    if (name === "semantic-release-gitmoji") {
+      return ["./tooling/release-gitmoji.cjs", plugin[1]];
+    }
+
     if (name === "@semantic-release/github") {
       return [
         "@semantic-release/github",
