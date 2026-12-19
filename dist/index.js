@@ -357387,7 +357387,7 @@ const getUptimePercentForSite = async (slug) => {
     };
 };
 //# sourceMappingURL=calculate-uptime.js.map
-;// CONCATENATED MODULE: ./node_modules/@sindresorhus/slugify/node_modules/escape-string-regexp/index.js
+;// CONCATENATED MODULE: ./node_modules/escape-string-regexp/index.js
 function escapeStringRegexp(string) {
 	if (typeof string !== 'string') {
 		throw new TypeError('Expected a string');
