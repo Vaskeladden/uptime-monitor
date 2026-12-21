@@ -1,11 +1,12 @@
-const emojiRegex = require("emoji-regex");
+const emojiRegex = require("emoji-regex").default;
 const parseUrl = require("git-url-parse");
 const Handlebars = require("handlebars");
-const issueRegex = require("issue-regex");
-const { emoji, emojify } = require("node-emoji");
+const issueRegex = require("issue-regex").default;
+const { emojify, which } = require("node-emoji");
 
 function parseSubject({ subject = "" }) {
-  const text = emojify(subject.trim());
+  // node-emoji v2 dropped the collision alias for KOJ's boom shortcode.
+  const text = emojify(subject.trim().replaceAll(":collision:", ":boom:"));
   const match = emojiRegex().exec(text);
   if (match?.index === 0) return { icon: match[0], subject: text.slice(match[0].length) };
 }
@@ -42,6 +43,8 @@ function groupCommits(commits, project, issueResolution) {
   for (const commit of commits.filter(includeCommit)) {
     const parsed = parseSubject(commit);
     if (!parsed) continue;
+    const shortcode = which(parsed.icon);
+    if (!shortcode) continue;
     const message = commit.message || "";
     const issues = issueLinks(message, project, issueResolution);
     const entry = { ...commit, ...project, subject: parsed.subject, issues, wip: [] };
@@ -50,19 +53,14 @@ function groupCommits(commits, project, issueResolution) {
       message.match(/(?:^|\s)wip#[\w-]+(?:$|\s)/)?.[0] ||
       (issues.length === 1 && issues[0].text.startsWith("#") && issues[0].text);
     if (task) {
-      if (parsed.icon === emoji.construction) tasks.get(task)?.wip.push(entry);
+      if (shortcode === "construction") tasks.get(task)?.wip.push(entry);
       else if (!tasks.has(task)) tasks.set(task, entry);
     }
-    if (!groups.has(parsed.icon)) groups.set(parsed.icon, []);
-    groups.get(parsed.icon).push(entry);
+    if (!groups.has(shortcode)) groups.set(shortcode, []);
+    groups.get(shortcode).push(entry);
   }
   for (const group of groups.values()) group.reverse();
-  // KOJ templates use shortcode names, including aliases such as "boom" for "collision".
-  return Object.fromEntries(
-    Object.entries(emoji)
-      .filter(([, icon]) => groups.has(icon))
-      .map(([key, icon]) => [key, groups.get(icon)]),
-  );
+  return Object.fromEntries(groups);
 }
 
 exports.generateNotes = ({ releaseNotes }, { options, commits, lastRelease, nextRelease }) => {

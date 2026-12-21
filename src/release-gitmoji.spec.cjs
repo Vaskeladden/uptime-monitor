@@ -9,6 +9,7 @@ function commit(subject, short = "abc1234") {
 describe("KOJ release configuration", () => {
   it.each([
     ["major", [":bug: Fix", "💥 Break", "✨ Add"]],
+    ["major", [":collision: Break"]],
     ["minor", [":sparkles: Add", "🐛 Fix"]],
     ["patch", [":recycle: Refactor"]],
     ["patch", [":package: Update"]],
